@@ -1,0 +1,103 @@
+# nex-local-bench
+
+> Reproducible LongMemEval evaluation harness for **local LLM readers** against multiple memory systems. Public benchmark with full scripts, configs, seeds.
+
+## What and Why
+
+The memory-backed-LLM space has a credibility problem in May 2026. Mem0 published 49% LongMemEval in 2025, then 93.4% in April 2026 with a "token-efficient algorithm" on a variant called LongMemEval-S* that nobody else can replicate. MemPalace claimed 96.6% in a non-peer-reviewed paper. OMEGA hit 95.4% in marketing but 76.8% in their own bench-report. Peer-reviewed reproducible numbers cluster around 65-85%.
+
+There is a second gap: every published score uses a cloud reader (GPT-4o, Gemini, Claude). Even systems that brand themselves "local-first" use cloud readers for their numbers. Nobody has published clean local-reader numbers.
+
+`nex-local-bench` answers both. Open-source eval harness with reproducible scripts. Local LLM readers (Qwen 3 + Llama 3.1) against four memory systems (Mem0 self-hosted, Graphiti, Letta, StudioMeyer Memory). LongMemEval-Oracle 50q as pre-flight, LongMemEval-S 500q as full run.
+
+## Memory Systems Benchmarked
+
+| System | License | Backend | Self-Host Setup |
+|---|---|---|---|
+| Mem0 | Apache 2.0 | Vector + optional Graph | `pip install mem0ai` |
+| Graphiti | Apache 2.0 | Temporal Knowledge Graph + Neo4j | Docker (Neo4j) + `pip install graphiti-core` |
+| Letta | Apache 2.0 | Hierarchical Memory + Filesystem | `pip install letta-client` |
+| StudioMeyer Memory (Nex) | Closed (own product) | Bi-Temporal Knowledge Graph | Local stdio MCP or direct DB |
+
+## Reader Models
+
+| Model | Tag | Size | Role |
+|---|---|---|---|
+| Qwen 3 8B | `qwen3:8b` | 5.2 GB | Default smoke reader |
+| Llama 3.1 8B | `llama3.1:8b` | 4.9 GB | LongMemEval paper-comparable baseline |
+| Qwen 3 14B | `qwen3:14b` | 9.3 GB | Sweet-spot for quality |
+
+All Q4_K_M quantization (Ollama default). Inference via Ollama HTTP API on `127.0.0.1:11434`.
+
+## Repo Layout
+
+```
+nex-local-bench/
+├── README.md
+├── REPRODUCE.md
+├── LICENSE                 # MIT
+├── adapters/
+│   ├── base.py             # MemoryAdapter interface
+│   ├── nex_adapter.py
+│   ├── mem0_adapter.py
+│   ├── graphiti_adapter.py
+│   └── letta_adapter.py
+├── readers/
+│   └── ollama_reader.py    # generic Ollama HTTP wrapper
+├── judges/
+│   ├── claude_judge.py     # Claude via Claude Code CLI subprocess
+│   └── llama_judge.py      # local Llama via Ollama
+├── eval/
+│   ├── sample_oracle.py    # extract stratified 50q subset
+│   ├── run_oracle.py       # main eval harness
+│   └── analyze.py          # JSONL → score table
+├── data/                   # gitignored, populated by scripts/setup.sh
+├── results/                # gitignored, contains JSONL run outputs
+├── docs/
+│   ├── methodology.md
+│   ├── known_caveats.md
+│   └── per_system_setup.md
+└── scripts/
+    ├── setup.sh
+    └── bench.sh
+```
+
+## Quick Start
+
+```bash
+# 1. Verify Ollama running
+curl -fsS http://127.0.0.1:11434/api/version
+ollama list
+
+# 2. Setup venv + dataset
+bash scripts/setup.sh
+
+# 3. Sample 50q stratified subset
+python eval/sample_oracle.py
+
+# 4. Smoke run (5q, single system, single reader)
+python eval/run_oracle.py --system nex --reader qwen3:8b --limit 5
+
+# 5. Full pre-flight (50q × 4 systems × 3 readers)
+bash scripts/bench.sh
+```
+
+## Status
+
+Foundation laid in Session 1023 of StudioMeyer (2026-05-09). Active development.
+
+- [x] Ollama + 3 reader models installed on Dev2 CPU
+- [x] LongMemEval Oracle dataset downloaded
+- [x] Repo skeleton + base classes
+- [ ] Memory adapters (Nex first, then Mem0/Graphiti/Letta)
+- [ ] Eval harness
+- [ ] Pre-flight 50q run
+- [ ] Public release on `studiomeyer-io/nex-local-bench`
+
+## License
+
+MIT. See LICENSE.
+
+## Citation
+
+If you use this harness, please cite the original LongMemEval paper (Wu et al., ICLR 2025) and link back to this repository.

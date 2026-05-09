@@ -1,0 +1,11 @@
+{
+  "run_id": "2026-05-09-204732-nex-qwen3_8b",
+  "ended_at": "2026-05-09T20:49:42.037485+00:00",
+  "n_total": 2,
+  "n_correct": 1,
+  "n_partial": 0,
+  "n_wrong": 1,
+  "score_percent": 50.0,
+  "score_with_partial_percent": 50.0,
+  "total_seconds": 129.3
+}

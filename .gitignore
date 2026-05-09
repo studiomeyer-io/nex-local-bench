@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Data (downloaded by setup.sh)
+data/longmemeval_*.json
+data/oracle_50q_stratified.json
+
+# Results (run outputs are too large for git)
+results/*/per_question.jsonl
+results/*/judge_logs.jsonl
+results/*/raw_traces/
+
+# But keep summary.csv per run
+!results/*/summary.csv
+!results/*/run_meta.json
+!results/*/README.md
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Secrets
+.env
+*.key
