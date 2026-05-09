@@ -99,9 +99,9 @@ def main():
         print(f"\n{'-'*60}")
         print(f"Q {r['question_id'][:24]} [{r['category']}] → {r['verdict'].upper()} "
               f"({r.get('total_seconds', 0):.1f}s)")
-        print(f"  expected:   {r['expected'][:200]}")
-        print(f"  hypothesis: {(r.get('hypothesis') or '')[:200]}")
-        print(f"  reason:     {r.get('verdict_reason', '')[:200]}")
+        print(f"  expected:   {str(r['expected'])[:200]}")
+        print(f"  hypothesis: {str(r.get('hypothesis') or '')[:200]}")
+        print(f"  reason:     {str(r.get('verdict_reason') or '')[:200]}")
         print(f"  mem stats:  add={r.get('memory_add_calls')} q={r.get('memory_query_calls')} "
               f"items={r.get('memory_items_stored')} q_sec={r.get('memory_query_seconds', 0):.3f}")
         if is_retrieval_miss(r):

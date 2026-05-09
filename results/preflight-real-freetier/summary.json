@@ -1,0 +1,11 @@
+{
+  "run_id": "preflight-real-freetier",
+  "ended_at": "2026-05-09T22:07:37.977991+00:00",
+  "n_total": 50,
+  "n_correct": 25,
+  "n_partial": 6,
+  "n_wrong": 19,
+  "score_percent": 50.0,
+  "score_with_partial_percent": 56.0,
+  "total_seconds": 1762.0
+}

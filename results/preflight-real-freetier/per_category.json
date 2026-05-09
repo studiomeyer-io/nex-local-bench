@@ -1,0 +1,29 @@
+{
+  "knowledge-update": {
+    "wrong": 4,
+    "correct": 4
+  },
+  "multi-session": {
+    "correct": 9,
+    "wrong": 4
+  },
+  "single-session-assistant": {
+    "wrong": 2,
+    "correct": 2,
+    "partial": 2
+  },
+  "single-session-preference": {
+    "partial": 2,
+    "wrong": 1
+  },
+  "single-session-user": {
+    "correct": 5,
+    "wrong": 1,
+    "partial": 1
+  },
+  "temporal-reasoning": {
+    "correct": 5,
+    "wrong": 7,
+    "partial": 1
+  }
+}

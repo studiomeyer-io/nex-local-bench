@@ -1,0 +1,2 @@
+run_id,system,reader,judge,judge_model,n,correct,partial,wrong,score_percent,score_with_partial_percent,avg_total_seconds,avg_reader_seconds,avg_judge_seconds
+preflight-real-freetier,nex,qwen3:8b,claude,haiku,50,25,6,19,50.0,56.0,35.23,26.26,8.6

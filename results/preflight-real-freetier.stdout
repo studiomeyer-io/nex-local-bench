@@ -1,0 +1,64 @@
+Running 50 questions on nex/qwen3:8b (judge=claude/haiku)
+[1/50] 0977f2af                 (knowledge-upda) → wrong   (47.9s) avg=48.0s eta=39.2min score=0/1
+[2/50] cf22b7bf                 (knowledge-upda) → correct (51.8s) avg=49.9s eta=39.9min score=1/2
+[3/50] b6019101                 (knowledge-upda) → correct (29.6s) avg=43.1s eta=33.8min score=2/3
+[4/50] 42ec0761                 (knowledge-upda) → wrong   (51.2s) avg=45.2s eta=34.6min score=2/4
+[5/50] 8fb83627                 (knowledge-upda) → correct (49.9s) avg=46.1s eta=34.6min score=3/5
+[6/50] b01defab                 (knowledge-upda) → correct (26.7s) avg=42.9s eta=31.4min score=4/6
+[7/50] 031748ae_abs             (knowledge-upda) → wrong   (48.8s) avg=43.7s eta=31.3min score=4/7
+[8/50] ba61f0b9                 (knowledge-upda) → wrong   (46.4s) avg=44.1s eta=30.8min score=4/8
+[9/50] 3fdac837                 (multi-session ) → correct (23.7s) avg=41.8s eta=28.6min score=5/9
+[10/50] 21d02d0d                 (multi-session ) → correct (29.4s) avg=40.6s eta=27.0min score=6/10
+[11/50] 7405e8b1                 (multi-session ) → correct (48.8s) avg=41.3s eta=26.8min score=7/11
+[12/50] bc149d6b                 (multi-session ) → wrong   (46.1s) avg=41.7s eta=26.4min score=7/12
+[13/50] 00ca467f                 (multi-session ) → wrong   (35.1s) avg=41.2s eta=25.4min score=7/13
+[14/50] 099778bb                 (multi-session ) → wrong   (49.7s) avg=41.8s eta=25.1min score=7/14
+[15/50] 4adc0475                 (multi-session ) → correct (43.6s) avg=41.9s eta=24.5min score=8/15
+[16/50] 9d25d4e0                 (multi-session ) → wrong   (41.5s) avg=41.9s eta=23.7min score=8/16
+[17/50] 0100672e                 (multi-session ) → correct (37.1s) avg=41.6s eta=22.9min score=9/17
+[18/50] d6062bb9                 (multi-session ) → correct (31.8s) avg=41.1s eta=21.9min score=10/18
+[19/50] ba358f49_abs             (multi-session ) → correct (19.9s) avg=40.0s eta=20.6min score=11/19
+[20/50] 2318644b                 (multi-session ) → correct (57.5s) avg=40.8s eta=20.4min score=12/20
+[21/50] c2ac3c61                 (multi-session ) → correct (29.7s) avg=40.3s eta=19.5min score=13/21
+[22/50] e982271f                 (single-session) → wrong   (32.8s) avg=40.0s eta=18.7min score=13/22
+[23/50] 65240037                 (single-session) → correct (51.2s) avg=40.5s eta=18.2min score=14/23
+[24/50] ceb54acb                 (single-session) → partial (24.3s) avg=39.8s eta=17.2min score=14/24
+[25/50] 6ae235be                 (single-session) → partial (34.3s) avg=39.6s eta=16.5min score=14/25
+[26/50] e3fc4d6e                 (single-session) → wrong   (20.1s) avg=38.8s eta=15.5min score=14/26
+[27/50] 8aef76bc                 (single-session) → correct (35.9s) avg=38.7s eta=14.8min score=15/27
+[28/50] fca70973                 (single-session) → partial (28.2s) avg=38.3s eta=14.1min score=15/28
+[29/50] 54026fce                 (single-session) → partial (30.4s) avg=38.1s eta=13.3min score=15/29
+[30/50] 6b7dfb22                 (single-session) → wrong   (41.7s) avg=38.2s eta=12.7min score=15/30
+[31/50] 0862e8bf                 (single-session) → correct (11.0s) avg=37.3s eta=11.8min score=16/31
+[32/50] af8d2e46                 (single-session) → wrong   (28.7s) avg=37.0s eta=11.1min score=16/32
+[33/50] 545bd2b5                 (single-session) → correct (36.6s) avg=37.0s eta=10.5min score=17/33
+[34/50] bc8a6e93                 (single-session) → correct (26.3s) avg=36.7s eta=9.8min score=18/34
+[35/50] 19b5f2b3                 (single-session) → correct (34.0s) avg=36.6s eta=9.2min score=19/35
+[36/50] c8c3f81d                 (single-session) → correct (19.9s) avg=36.2s eta=8.4min score=20/36
+[37/50] 66f24dbb                 (single-session) → partial (52.1s) avg=36.6s eta=7.9min score=20/37
+[38/50] gpt4_76048e76            (temporal-reaso) → correct (20.2s) avg=36.2s eta=7.2min score=21/38
+[39/50] 8c18457d                 (temporal-reaso) → wrong   (21.3s) avg=35.8s eta=6.6min score=21/39
+[40/50] gpt4_2312f94c            (temporal-reaso) → wrong   (24.8s) avg=35.5s eta=5.9min score=21/40
+[41/50] f0853d11                 (temporal-reaso) → wrong   (20.3s) avg=35.1s eta=5.3min score=21/41
+[42/50] gpt4_70e84552            (temporal-reaso) → wrong   (24.1s) avg=34.9s eta=4.7min score=21/42
+[43/50] gpt4_45189cb4            (temporal-reaso) → partial (46.0s) avg=35.1s eta=4.1min score=21/43
+[44/50] gpt4_2655b836            (temporal-reaso) → correct (45.6s) avg=35.4s eta=3.5min score=22/44
+[45/50] 5e1b23de                 (temporal-reaso) → correct (29.9s) avg=35.3s eta=2.9min score=23/45
+[46/50] gpt4_c27434e8            (temporal-reaso) → correct (37.3s) avg=35.3s eta=2.4min score=24/46
+[47/50] gpt4_2f584639            (temporal-reaso) → wrong   (55.5s) avg=35.7s eta=1.8min score=24/47
+[48/50] 9a707b82                 (temporal-reaso) → correct (46.8s) avg=36.0s eta=1.2min score=25/48
+[49/50] 2ebe6c92                 (temporal-reaso) → wrong   (10.5s) avg=35.4s eta=0.6min score=25/49
+[50/50] gpt4_af6db32f            (temporal-reaso) → wrong   (25.6s) avg=35.2s eta=0.0min score=25/50
+
+{
+  "run_id": "preflight-real-freetier",
+  "ended_at": "2026-05-09T22:07:37.977991+00:00",
+  "n_total": 50,
+  "n_correct": 25,
+  "n_partial": 6,
+  "n_wrong": 19,
+  "score_percent": 50.0,
+  "score_with_partial_percent": 56.0,
+  "total_seconds": 1762.0
+}
+Results: /home/simple/projects/nex-local-bench/results/preflight-real-freetier

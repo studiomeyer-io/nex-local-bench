@@ -1,0 +1,11 @@
+{
+  "run_id": "smoke5-real-freetier",
+  "ended_at": "2026-05-09T21:37:23.938457+00:00",
+  "n_total": 5,
+  "n_correct": 3,
+  "n_partial": 1,
+  "n_wrong": 1,
+  "score_percent": 60.0,
+  "score_with_partial_percent": 70.0,
+  "total_seconds": 238.6
+}

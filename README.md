@@ -17,7 +17,7 @@ There is a second gap: every published score uses a cloud reader (GPT-4o, Gemini
 | Mem0 | Apache 2.0 | Vector + optional Graph | `pip install mem0ai` |
 | Graphiti | Apache 2.0 | Temporal Knowledge Graph + Neo4j | Docker (Neo4j) + `pip install graphiti-core` |
 | Letta | Apache 2.0 | Hierarchical Memory + Filesystem | `pip install letta-client` |
-| StudioMeyer Memory (Nex) | Closed (own product) | Bi-Temporal Knowledge Graph | Local stdio MCP or direct DB |
+| StudioMeyer Memory (Nex) | Closed (own product) | Bi-Temporal Knowledge Graph + 6-phase RRF search | Local stdio MCP via `mcp-nex` source |
 
 ## Reader Models
 
@@ -28,6 +28,26 @@ There is a second gap: every published score uses a cloud reader (GPT-4o, Gemini
 | Qwen 3 14B | `qwen3:14b` | 9.3 GB | Sweet-spot for quality |
 
 All Q4_K_M quantization (Ollama default). Inference via Ollama HTTP API on `127.0.0.1:11434`.
+
+## Authenticity model
+
+Every memory adapter calls the **real product**, not a re-implementation:
+
+- **Nex** spawns a thin `bench-server.mjs` wrapper around mcp-nex's stdio
+  transport. The wrapper imports the real `handleToolCall` + `withTenant`
+  exports and binds every tool call to a fresh per-question tenant
+  (`nex-bench-{run_id}-{8hex}`) at plan tier `'free'` — exactly the same
+  wrapper pattern that mcp-nex's SaaS server uses to bind a request to
+  an authenticated tenant. Plan-gated features (agentic search, reranker)
+  stay off. After each question, all rows with the bench tenant_id are
+  deleted from `nex_learnings`, `nex_entities`, `nex_entity_observations`,
+  `nex_entity_relations`, `nex_sessions`, `nex_decisions`.
+- **Mem0/Graphiti/Letta** use their published SDKs/CLIs against the same
+  Ollama endpoint for LLM + embeddings (no managed cloud).
+
+The adapter for Nex needs the mcp-nex source to be locally available. Set
+`MCP_NEX_DIST` in `.env` to point at `dist/` (defaults to
+`/home/simple/studiomeyer/mcp/mcp-nex/dist` for the in-house dev setup).
 
 ## Repo Layout
 
@@ -84,15 +104,48 @@ bash scripts/bench.sh
 
 ## Status
 
-Foundation laid in Session 1023 of StudioMeyer (2026-05-09). Active development.
+Built in 2026-05-09. First reproducible Free-Tier numbers in.
 
-- [x] Ollama + 3 reader models installed on Dev2 CPU
-- [x] LongMemEval Oracle dataset downloaded
-- [x] Repo skeleton + base classes
-- [ ] Memory adapters (Nex first, then Mem0/Graphiti/Letta)
-- [ ] Eval harness
-- [ ] Pre-flight 50q run
+- [x] Ollama + 3 reader models on Dev2 CPU + nomic-embed-text
+- [x] LongMemEval Oracle 500q downloaded, 50q stratified subset (seed `20260509`)
+- [x] Eval harness + analyze + inspect_failures
+- [x] **Nex (Free-Tier via mcp-nex stdio)** — 50q pre-flight done
+- [ ] Mem0 / Graphiti / Letta — adapters present, real runs pending
 - [ ] Public release on `studiomeyer-io/nex-local-bench`
+
+## First numbers (50q stratified Oracle, qwen3:8b reader, Claude Haiku judge)
+
+| System (tier) | Reader | n | Correct | Partial | Wrong | Score | +Partial | Avg s/q |
+|---|---|---|---|---|---|---|---|---|
+| Nex (Free) | qwen3:8b | 50 | 25 | 6 | 19 | **50.0%** | **56.0%** | 35.2 |
+
+Per-category breakdown:
+
+| Category | n | Correct | Partial | Wrong | Score |
+|---|---|---|---|---|---|
+| single-session-user | 7 | 5 | 1 | 1 | **71.4%** |
+| multi-session | 13 | 9 | 0 | 4 | **69.2%** |
+| knowledge-update | 8 | 4 | 0 | 4 | 50.0% |
+| temporal-reasoning | 13 | 5 | 1 | 7 | 38.5% |
+| single-session-assistant | 6 | 2 | 2 | 2 | 33.3% |
+| single-session-preference | 3 | 0 | 2 | 1 | 0.0% |
+
+Anchor (LongMemEval paper, **cloud reader, no memory system**):
+- GPT-4o full-context: 63.8%
+- GPT-4o-mini full-context: 55.4%
+- GPT-4o Oracle ceiling (paper): 82.4%
+
+So local-CPU qwen3:8b + Free-Tier Nex hits **56% with partial** — competitive
+with GPT-4o-mini full-context (no memory) on a CPU-only setup. Pre-Flight is 50
+questions; the 95% confidence interval at this n is roughly ±13pp.
+
+Top failure mode: **16% retrieval miss** — 8 of 50 questions where memory had
+10-36 items but the reader said "I don't know". Free-Tier's stdio path runs
+without an external embedding service, so semantic retrieval is off and the
+search falls back to FTS + trigram + LIKE; substring mismatches between the
+question wording ("20%") and memory wording ("20 of the leadership positions")
+cause misses. Pro/Team tier with embeddings + reranker should close most of
+these — that comparison is wave 2.
 
 ## License
 

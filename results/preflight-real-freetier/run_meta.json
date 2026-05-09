@@ -1,0 +1,12 @@
+{
+  "run_id": "preflight-real-freetier",
+  "started_at": "2026-05-09T21:38:16.026931+00:00",
+  "system": "nex",
+  "reader": "qwen3:8b",
+  "judge": "claude",
+  "judge_model": "haiku",
+  "questions_file": "/home/simple/projects/nex-local-bench/data/oracle_50q_stratified.json",
+  "questions_count": 50,
+  "questions_start": 0,
+  "questions_limit": null
+}

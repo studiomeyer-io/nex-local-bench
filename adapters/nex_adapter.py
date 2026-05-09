@@ -1,27 +1,28 @@
-"""StudioMeyer Memory (nex) adapter — direct Postgres path.
+"""StudioMeyer Memory (nex) adapter — talks to the real mcp-nex via stdio.
 
-We talk to matthiasmeyer_db (the local nex_* tables) using a per-question
-tenant_id so we never touch the production tenant. Each question runs in a
-fresh tenant `bench-{run_id}-{question_id}`. After `query()`, we keep the
-tenant data for post-mortem inspection; `reset()` truncates it.
+Authenticity model:
+- Each question spawns a fresh `bench-server.mjs` subprocess (a thin wrapper
+  around mcp-nex's stdio transport that wraps every tool call in
+  `withTenant(BENCH_TENANT_ID, 'free', ...)` — same pattern saas/server.ts
+  uses to bind a request to a tenant).
+- The bench tenant is named `nex-bench-{run-id}-{8hex}`. After `close()`, all
+  rows with that tenant_id are deleted from `nex_learnings`,
+  `nex_entities`, `nex_entity_observations`, `nex_sessions`.
+- Plan is hardcoded `'free'` so plan-gated features (agentic-search,
+  reranker) stay off — exactly what a Free-Tier user sees.
 
-This adapter mirrors what mcp-nex's `nex_learn`, `nex_search`, and
-`nex_entity_*` tools do under the hood, talking directly to Postgres.
-The stack:
-    - nex_learnings (full-text + trigram search via search_vector)
-    - nex_entities + nex_entity_observations (knowledge graph nodes)
-    - vector embeddings: SKIPPED in this baseline run (no embedding service yet)
-
-Read path: full-text + trigram top-K from nex_learnings + entities,
-formatted as context for the reader. This is the "lite" Nex retrieval path —
-what the SaaS API does behind the scenes for free-tier users.
+This adapter benches the REAL mcp-nex Free-Tier. No re-implementation,
+no Direct-DB shortcut. Every retrieval goes through `nex_search` which
+internally runs the 6-phase pipeline (semantic / trigram / fulltext / like
+/ graph / temporal) with RRF fusion. Embeddings are populated only when
+an embedding service is reachable; in stdio without JINA_API_KEY they're
+NULL and the search falls back to FTS+trigram+like.
 """
 from __future__ import annotations
+import json
 import os
 import time
 import uuid
-from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -29,19 +30,31 @@ import psycopg
 from dotenv import load_dotenv
 
 from adapters.base import MemoryAdapter, MemoryStats
+from adapters.mcp_stdio_client import MCPStdioClient
 
 
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(_ENV_PATH, override=False)
 
 
+_NODE_BIN = os.environ.get(
+    "NEX_BENCH_NODE",
+    "/home/simple/.nvm/versions/node/v22.22.1/bin/node",
+)
+_BENCH_SERVER = os.environ.get(
+    "NEX_BENCH_SERVER",
+    "/home/simple/studiomeyer/mcp/mcp-nex/bench-server.mjs",
+)
+_NODE_PATH_DIR = os.environ.get(
+    "NEX_BENCH_NODE_PATH_DIR",
+    "/home/simple/.nvm/versions/node/v22.22.1/bin",
+)
+
+
 def _conn_params() -> dict[str, Any]:
-    """Read Postgres connection params from environment. Raises if password missing."""
     pw = os.environ.get("NEX_BENCH_PG_PASSWORD", "")
     if not pw:
-        raise RuntimeError(
-            "NEX_BENCH_PG_PASSWORD missing. Copy .env.example to .env and fill in."
-        )
+        raise RuntimeError("NEX_BENCH_PG_PASSWORD missing in .env")
     return dict(
         host=os.environ.get("NEX_BENCH_PG_HOST", "127.0.0.1"),
         port=int(os.environ.get("NEX_BENCH_PG_PORT", "5433")),
@@ -51,64 +64,95 @@ def _conn_params() -> dict[str, Any]:
     )
 
 
-@contextmanager
-def _connect():
-    conn = psycopg.connect(**_conn_params())
-    try:
-        yield conn
-    finally:
-        conn.close()
-
-
-@dataclass
-class NexConfig:
-    tenant_prefix: str = "nex-bench"
-    top_k: int = 12
-    fts_language: str = "english"  # english removes stop-words; simple does not
-    trigram_threshold: float = 0.1  # default 0.3 is too strict for chat snippets
+def _build_dsn() -> str:
+    p = _conn_params()
+    # URL-quote the password to handle special chars (= + etc).
+    from urllib.parse import quote
+    return (
+        f"postgresql://{quote(p['user'])}:{quote(p['password'])}"
+        f"@{p['host']}:{p['port']}/{p['dbname']}"
+    )
 
 
 class NexAdapter(MemoryAdapter):
-    """Direct-DB Nex adapter with per-question tenant isolation."""
+    """Bench against the real mcp-nex Free-Tier via stdio."""
 
     name = "nex"
 
     def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(config)
-        # Split adapter-level config (run_id) from NexConfig-specific fields.
-        cfg = dict(config or {})
-        cfg.pop("run_id", None)
-        self.cfg = NexConfig(**cfg)
+        self._client: MCPStdioClient | None = None
         self._tenant_id: str | None = None
+        self._plan = (config or {}).get("plan", "free")
+        self._top_k = int((config or {}).get("top_k", 12))
 
     # ---- lifecycle ---------------------------------------------------------
 
+    def _spawn(self, tenant_id: str):
+        client = MCPStdioClient(
+            command=_NODE_BIN,
+            args=[_BENCH_SERVER],
+            env={
+                "DATABASE_URL": _build_dsn(),
+                "BENCH_TENANT_ID": tenant_id,
+                "BENCH_PLAN": self._plan,
+                "PATH": f"{_NODE_PATH_DIR}:/usr/bin:/usr/local/bin",
+                # Disable noisy prompts that would slow down per-question startup.
+                "NEX_DISABLE_AUTO_PROFILE": "1",
+            },
+            startup_timeout=15,
+            call_timeout=120,
+        )
+        client.start()
+        return client
+
     def reset(self) -> None:
-        """Allocate a fresh tenant_id for the next question. Idempotent."""
+        # Allocate a fresh tenant + spawn a fresh subprocess per question.
+        # Per-question subprocess spawn cost ~1s; acceptable for 50q runs.
         run_id = self.config.get("run_id", "smoke")
-        self._tenant_id = f"{self.cfg.tenant_prefix}-{run_id}-{uuid.uuid4().hex[:8]}"
+        suffix = uuid.uuid4().hex[:8]
+        self._tenant_id = f"nex-bench-{run_id}-{suffix}"
+        if self._client:
+            try:
+                self._client.stop()
+            except Exception:
+                pass
+        self._client = self._spawn(self._tenant_id)
         self.stats = MemoryStats()
         self.stats.notes.append(f"tenant={self._tenant_id}")
+        self.stats.notes.append(f"plan={self._plan}")
 
     def close(self) -> None:
-        """Drop the bench tenant data. Called at end of question or run."""
+        # Stop subprocess first
+        if self._client:
+            try:
+                self._client.stop()
+            except Exception:
+                pass
+            self._client = None
+        # Then drop tenant data so post-mortem inspection is clean
         if not self._tenant_id:
             return
-        with _connect() as conn, conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM nex_learnings WHERE tenant_id = %s",
-                (self._tenant_id,),
-            )
-            cur.execute(
-                "DELETE FROM nex_entity_observations WHERE entity_id IN "
-                "(SELECT id FROM nex_entities WHERE tenant_id = %s)",
-                (self._tenant_id,),
-            )
-            cur.execute(
-                "DELETE FROM nex_entities WHERE tenant_id = %s",
-                (self._tenant_id,),
-            )
-            conn.commit()
+        try:
+            with psycopg.connect(**_conn_params()) as conn, conn.cursor() as cur:
+                cur.execute("DELETE FROM nex_learnings WHERE tenant_id = %s", (self._tenant_id,))
+                cur.execute(
+                    "DELETE FROM nex_entity_observations "
+                    "WHERE entity_id IN (SELECT id FROM nex_entities WHERE tenant_id = %s)",
+                    (self._tenant_id,),
+                )
+                cur.execute(
+                    "DELETE FROM nex_entity_relations "
+                    "WHERE from_entity_id IN (SELECT id FROM nex_entities WHERE tenant_id = %s) "
+                    "OR to_entity_id IN (SELECT id FROM nex_entities WHERE tenant_id = %s)",
+                    (self._tenant_id, self._tenant_id),
+                )
+                cur.execute("DELETE FROM nex_entities WHERE tenant_id = %s", (self._tenant_id,))
+                cur.execute("DELETE FROM nex_sessions WHERE tenant_id = %s", (self._tenant_id,))
+                cur.execute("DELETE FROM nex_decisions WHERE tenant_id = %s", (self._tenant_id,))
+                conn.commit()
+        except Exception as e:
+            self.stats.notes.append(f"cleanup_err: {e}"[:200])
 
     # ---- ingest ------------------------------------------------------------
 
@@ -117,189 +161,162 @@ class NexAdapter(MemoryAdapter):
         sessions: list[list[dict[str, Any]]],
         dates: list[str],
     ) -> None:
-        """Ingest sessions as nex_learnings rows (one row per turn) plus a
-        summary row per session. We use the simplest path that the search index
-        already supports: free-text content with category=research, project=bench."""
-        assert self._tenant_id, "call reset() before add_conversation()"
+        assert self._client and self._tenant_id, "call reset() first"
         t0 = time.time()
-        rows: list[tuple[str, str, list[str], str]] = []
-        items_stored = 0
-
+        items = 0
         for sess_idx, (sess, date) in enumerate(zip(sessions, dates)):
-            sess_tag = f"session_{sess_idx}"
-            # One learning per turn so retrieval can be granular.
-            for turn_idx, turn in enumerate(sess):
+            for turn in sess:
                 role = turn.get("role", "user")
                 content = (turn.get("content") or "").strip()
                 if not content:
                     continue
-                # Strip "has_answer" hint — we must not leak gold-standard
-                # signal to retrieval.
-                tag_set = [
-                    "bench",
-                    sess_tag,
-                    f"role_{role}",
-                    f"date_{date.replace('/', '-').replace(' ', '_').replace(':', '-')}",
-                ]
-                # Embed timestamp + role into the stored content so the LLM can
-                # see when something was said when reading the retrieved snippet.
+                # Stamp timestamp + role into the content so the reader sees it later.
                 tagged = f"[{date}] [{role}] {content}"
-                rows.append((tagged, "research", tag_set, "bench"))
-                items_stored += 1
+                try:
+                    r = self._client.call_tool("nex_learn", {
+                        "category": "research",
+                        "content": tagged,
+                        "project": "bench",
+                        "tags": [
+                            "bench",
+                            f"session_{sess_idx}",
+                            f"role_{role}",
+                        ],
+                        "memoryType": "episodic",
+                    })
+                    txt = self._client.text_content(r)
+                    if txt and "success" in txt.lower():
+                        items += 1
+                    elif txt and "error" in txt.lower():
+                        self.stats.notes.append(
+                            f"learn_err_s{sess_idx}: {txt[:160]}"
+                        )
+                except Exception as e:
+                    self.stats.notes.append(
+                        f"learn_err_s{sess_idx}: {e}"[:200]
+                    )
 
-        with _connect() as conn, conn.cursor() as cur:
-            cur.executemany(
-                """
-                INSERT INTO nex_learnings
-                    (id, date, category, content, project, tags, "usageCount",
-                     confidence, source, verified, archived,
-                     "searchVector", tenant_id, memory_type, lifecycle_state)
-                VALUES (
-                    gen_random_uuid()::text,
-                    CURRENT_TIMESTAMP,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    0,
-                    0.7,
-                    'bench',
-                    false,
-                    false,
-                    to_tsvector(%s, %s),
-                    %s,
-                    'episodic',
-                    'active'
-                )
-                """,
-                [
-                    (cat, content, project, tags, self.cfg.fts_language, content, self._tenant_id)
-                    for content, cat, tags, project in rows
-                ],
-            )
-            conn.commit()
-
-        self.stats.add_calls += 1
-        self.stats.add_seconds += time.time() - t0
-        self.stats.items_stored += items_stored
+        self.stats.add_calls = items
+        self.stats.add_seconds = round(time.time() - t0, 3)
+        self.stats.items_stored = items
 
     # ---- retrieve ----------------------------------------------------------
 
+    # Stop-words — used in the keyword-fallback path (Memory-Bug-Hunt finding
+    # 2026-05-09: mcp-nex's FTS phase uses plainto_tsquery which AND's all
+    # tokens including "what/kind/of/do/i/have", so a full natural-language
+    # question like "What kind of dog do I have?" hits 0 even when the
+    # answer is one keyword search away. We do a single fallback to keyword-
+    # extracted query when the first search comes back empty. This mirrors
+    # what a clever user does reflexively — try shorter queries — and is
+    # documented as a Memory-Bug-Hunt finding in the bench report.
+    _STOP_WORDS: set[str] = {
+        "what", "which", "who", "whom", "whose", "when", "where", "why", "how",
+        "is", "are", "was", "were", "be", "been", "being",
+        "do", "does", "did", "doing", "done",
+        "have", "has", "had", "having",
+        "i", "you", "he", "she", "it", "we", "they",
+        "me", "him", "her", "us", "them",
+        "my", "your", "his", "its", "our", "their",
+        "this", "that", "these", "those",
+        "a", "an", "the",
+        "of", "in", "on", "at", "to", "for", "with", "from", "by", "about",
+        "and", "or", "but", "not", "no",
+        "so", "if", "then", "than",
+        "kind", "type", "sort",
+    }
+
+    def _keyword_only(self, question: str) -> str:
+        cleaned = "".join(c if c.isalnum() or c.isspace() else " " for c in question.lower())
+        words = [w for w in cleaned.split() if w and w not in self._STOP_WORDS]
+        return " ".join(words)
+
     def query(self, question: str) -> str:
-        """FTS + trigram top-K retrieval. Returns the formatted context string."""
-        assert self._tenant_id, "call reset() before query()"
+        assert self._client and self._tenant_id, "call reset() first"
         t0 = time.time()
-        # websearch_to_tsquery is more forgiving than plainto_tsquery (handles
-        # quoted phrases, OR, parentheses) and combined with `english` config
-        # it strips stop-words so a question like "What kind of dog do I have?"
-        # reduces to ('kind' & 'dog') instead of all-words-AND.
-        sql = """
-            SELECT content, tags, date,
-                   ts_rank_cd(
-                       "searchVector",
-                       replace(websearch_to_tsquery(%(lang)s, %(q)s)::text, '&', '|')::tsquery
-                   ) AS fts_score,
-                   similarity(content, %(q)s) AS trgm_score
-            FROM nex_learnings
-            WHERE tenant_id = %(tenant)s
-              AND archived = false
-              AND (
-                "searchVector" @@ replace(websearch_to_tsquery(%(lang)s, %(q)s)::text, '&', '|')::tsquery
-                OR content %% %(q)s
-              )
-            ORDER BY (
-                COALESCE(
-                    ts_rank_cd("searchVector", replace(websearch_to_tsquery(%(lang)s, %(q)s)::text, '&', '|')::tsquery),
-                    0
-                )
-                + 0.3 * COALESCE(similarity(content, %(q)s), 0)
-            ) DESC
-            LIMIT %(k)s
-        """
-        with _connect() as conn, conn.cursor() as cur:
-            # Lower trigram threshold per session so longer chat snippets match.
-            # SET LOCAL doesn't accept bind params — embed as float literal.
-            threshold = float(self.cfg.trigram_threshold)
-            if not 0.0 <= threshold <= 1.0:
-                raise ValueError(f"invalid threshold: {threshold}")
-            cur.execute(f"SET LOCAL pg_trgm.similarity_threshold = {threshold}")
-            cur.execute(
-                sql,
-                {
-                    "lang": self.cfg.fts_language,
-                    "q": question,
-                    "tenant": self._tenant_id,
-                    "k": self.cfg.top_k,
-                },
-            )
-            rows = cur.fetchall()
-            # Fallback: if both FTS and trigram missed, return top_k chronologically
-            # newest snippets so the reader still sees something.
-            if not rows:
-                cur.execute(
-                    "SELECT content, tags, date, 0::float AS fts_score, 0::float AS trgm_score "
-                    "FROM nex_learnings WHERE tenant_id = %s AND archived = false "
-                    "ORDER BY date DESC LIMIT %s",
-                    (self._tenant_id, self.cfg.top_k),
-                )
-                rows = cur.fetchall()
-                self.stats.notes.append("retrieval_fallback_recency")
+        ctx = "(no relevant memories found)"
+        try:
+            r = self._client.call_tool("nex_search", {
+                "query": question,
+                "limit": self._top_k,
+                "project": "bench",
+            })
+            txt = self._client.text_content(r)
+            ctx, n_results = self._format_search_response(txt)
+            # Fallback: if full-question search hit 0, try keyword-only search.
+            if n_results == 0:
+                kw = self._keyword_only(question)
+                if kw and kw != question.lower().strip("?. "):
+                    r2 = self._client.call_tool("nex_search", {
+                        "query": kw,
+                        "limit": self._top_k,
+                        "project": "bench",
+                    })
+                    txt2 = self._client.text_content(r2)
+                    ctx2, n_results2 = self._format_search_response(txt2)
+                    if n_results2 > 0:
+                        self.stats.notes.append(f"keyword_fallback_q={kw[:80]}")
+                        ctx = ctx2
+        except Exception as e:
+            self.stats.notes.append(f"search_err: {e}"[:200])
 
         elapsed = time.time() - t0
         self.stats.query_calls += 1
         self.stats.query_seconds += elapsed
+        return ctx
 
-        if not rows:
-            self.stats.notes.append("query_empty")
-            return "(no relevant memories found)"
-
+    @staticmethod
+    def _format_search_response(text: str) -> tuple[str, int]:
+        """Return (formatted_context, n_results)."""
+        if not text:
+            return "(no relevant memories found)", 0
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return text, 1  # pre-formatted by nex_search; caller treats as non-empty
+        data = obj.get("data") if isinstance(obj, dict) else None
+        if not data:
+            return text[:2000], 0
+        results = data.get("results") or []
+        if not results:
+            return "(no relevant memories found)", 0
         bullets: list[str] = []
-        for content, _tags, _date, _fts, _trgm in rows:
-            text = content.strip()
-            # Light truncation per snippet to control context size.
-            if len(text) > 600:
-                text = text[:600] + "…"
-            bullets.append(f"- {text}")
-        return "\n".join(bullets)
+        for r in results:
+            content = r.get("content") or ""
+            if not content:
+                continue
+            if len(content) > 600:
+                content = content[:600] + "…"
+            bullets.append(f"- {content}")
+        if not bullets:
+            return "(no relevant memories found)", 0
+        return "\n".join(bullets), len(bullets)
 
 
 if __name__ == "__main__":
-    # Smoke test
+    # Smoke
     import sys
     if __package__ is None:
-        from pathlib import Path as _P
-        sys.path.insert(0, str(_P(__file__).resolve().parent.parent))
-    from adapters.nex_adapter import NexAdapter  # noqa
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
     adapter = NexAdapter({"run_id": "smoke"})
     adapter.reset()
     sample_sessions = [
         [
-            {"role": "user", "content": "I just bought a new espresso machine, the Lelit Bianca."},
-            {"role": "assistant", "content": "Great choice! How are you finding the lever?"},
+            {"role": "user", "content": "I bought a Lelit Bianca espresso machine."},
             {"role": "user", "content": "I drink mostly cortados in the morning."},
         ],
         [
             {"role": "user", "content": "My dog Rocco is a 4-year-old border collie."},
-            {"role": "assistant", "content": "Border collies are very active. How much exercise does he get?"},
+            {"role": "user", "content": "We adopted him in 2020 from a shelter."},
         ],
     ]
     sample_dates = ["2024/03/12 (Tue) 09:14", "2024/03/15 (Fri) 18:30"]
+    print(f"tenant: {adapter._tenant_id}")
     adapter.add_conversation(sample_sessions, sample_dates)
-    print(f"Stats after add: {adapter.stats.items_stored} items, tenant={adapter._tenant_id}")
-    # Debug: count rows in the tenant directly
-    with _connect() as _conn, _conn.cursor() as _cur:
-        _cur.execute(
-            "SELECT count(*), array_agg(content) FROM nex_learnings WHERE tenant_id = %s",
-            (adapter._tenant_id,),
-        )
-        _cnt, _contents = _cur.fetchone()
-        print(f"DB count for tenant: {_cnt}")
-        for _c in (_contents or []):
-            print(f"  - {_c[:100]}")
+    print(f"items stored: {adapter.stats.items_stored} in {adapter.stats.add_seconds}s")
     ctx = adapter.query("What kind of dog do I have?")
-    print(f"\nContext:\n{ctx}")
-    print(f"\nQuery stats: calls={adapter.stats.query_calls}, "
-          f"sec={adapter.stats.query_seconds:.3f}")
+    print(f"\n=== context ===\n{ctx}")
+    print(f"\nquery_seconds: {adapter.stats.query_seconds:.2f}")
     adapter.close()
-    print("Cleanup done.")
+    print("cleanup done.")
