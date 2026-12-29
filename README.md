@@ -33,7 +33,7 @@ All Q4_K_M quantization (Ollama default). Inference via Ollama HTTP API on `127.
 
 Every memory adapter calls the **real product**, not a re-implementation:
 
-- **Nex** spawns a thin `bench-server.mjs` wrapper around mcp-nex's stdio
+- **StudioMeyer Memory** spawns a thin `bench-server.mjs` wrapper around mcp-nex's stdio
   transport. The wrapper imports the real `handleToolCall` + `withTenant`
   exports and binds every tool call to a fresh per-question tenant
   (`nex-bench-{run_id}-{8hex}`) at plan tier `'free'` — exactly the same
@@ -45,7 +45,7 @@ Every memory adapter calls the **real product**, not a re-implementation:
 - **Mem0/Graphiti/Letta** use their published SDKs/CLIs against the same
   Ollama endpoint for LLM + embeddings (no managed cloud).
 
-The adapter for Nex needs the mcp-nex source to be locally available. Set
+The adapter for StudioMeyer Memory needs the mcp-nex source to be locally available. Set
 `MCP_NEX_DIST` in `.env` to point at `dist/` (defaults to
 `/home/simple/studiomeyer/mcp/mcp-nex/dist` for the in-house dev setup).
 
@@ -109,7 +109,7 @@ Built in 2026-05-09. First reproducible Free-Tier numbers in.
 - [x] Ollama + 3 reader models on Dev2 CPU + nomic-embed-text
 - [x] LongMemEval Oracle 500q downloaded, 50q stratified subset (seed `20260509`)
 - [x] Eval harness + analyze + inspect_failures
-- [x] **Nex (Free-Tier via mcp-nex stdio)** — 50q pre-flight done
+- [x] **StudioMeyer Memory (Free-Tier via mcp-nex stdio)** — 50q pre-flight done
 - [ ] Mem0 / Graphiti / Letta — adapters present, real runs pending
 - [ ] Public release on `studiomeyer-io/nex-local-bench`
 
@@ -117,7 +117,7 @@ Built in 2026-05-09. First reproducible Free-Tier numbers in.
 
 | System (tier) | Reader | n | Correct | Partial | Wrong | Score | +Partial | Avg s/q |
 |---|---|---|---|---|---|---|---|---|
-| Nex (Free) | qwen3:8b | 50 | 25 | 6 | 19 | **50.0%** | **56.0%** | 35.2 |
+| StudioMeyer Memory (Free) | qwen3:8b | 50 | 25 | 6 | 19 | **50.0%** | **56.0%** | 35.2 |
 
 Per-category breakdown:
 
@@ -135,7 +135,7 @@ Anchor (LongMemEval paper, **cloud reader, no memory system**):
 - GPT-4o-mini full-context: 55.4%
 - GPT-4o Oracle ceiling (paper): 82.4%
 
-So local-CPU qwen3:8b + Free-Tier Nex hits **56% with partial** — competitive
+So local-CPU qwen3:8b + Free-Tier StudioMeyer Memory hits **56% with partial** — competitive
 with GPT-4o-mini full-context (no memory) on a CPU-only setup. Pre-Flight is 50
 questions; the 95% confidence interval at this n is roughly ±13pp.
 
